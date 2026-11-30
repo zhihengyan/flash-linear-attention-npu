@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright (c) 2026 Tianjin University, Ltd.
  * BSD 3-Clause License.
  *
@@ -20,7 +20,7 @@
 #include "chunk_gated_delta_rule_fwd_prepare_vf.h"
 #include "chunk_gated_delta_rule_fwd_prepare_datacopy.h"
 #include "chunk_gated_delta_rule_fwd_prepare_matmul.h"
-#include "AscendTimerV2_device.hpp"
+#include "kernel_utils/gdn_timer/AscendTimerV2_device.hpp"
 
 namespace ChunkGatedDeltaRuleFwdPrepare {
 using namespace AscendC;

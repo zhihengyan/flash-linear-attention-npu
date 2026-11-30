@@ -10,6 +10,7 @@
 #include "kernel_operator.h"
 #include "../chunk_fwd_o_struct.h"
 #include "../chunk_fwd_o_a5_constants.h"
+#include "kernel_utils/gdn_timer/AscendTimerV2_device.hpp"
 
 namespace GDN {
 

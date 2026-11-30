@@ -21,6 +21,7 @@
 #include "catlass/gemm/tile/tile_mmad.hpp"
 #include "catlass/layout/layout.hpp"
 #include "kernel_utils/tile/copy_l0c_to_ub.hpp"
+#include "kernel_utils/gdn_timer/AscendTimerV2_device.hpp"
 #include "tla/layout.hpp"
 #include "tla/tensor.hpp"
 
@@ -32,6 +33,7 @@ public:
     __aicore__ inline void Init(const FwdHKernelArgs &args)
     {
         args_ = args;
+        timer_.Init(args_.timer);
         coreIdx_ = AscendC::GetBlockIdx();
         coreNum_ = AscendC::GetBlockNum();
         hasCubeWork_ = args_.tiling.useInitialState || args_.tiling.storeFinalState ||
@@ -378,6 +380,8 @@ private:
         const FwdHWorkUnit &unit, const FwdHChunkSpan &chunk, const FwdHHeadBinding &head,
         uint32_t pipelineSlot, uint32_t wSlot, uint32_t hSlot, bool splitState = false)
     {
+        const int timerIter = timerIters_[AscendTimer::H_C1_WH]++;
+        TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::H_C1_WH, timerIter));
         // Stage0 计算：Pacc_c,h = W_c,h @ H_c,h，BF16 x BF16 -> FP32；
         // 随后按 StateT 转为 PType，Fixpipe 直接写入该 head 所属 AIV 的 local slot。
         const uint32_t m = FwdHAlignCube(chunk.validTokens);
@@ -456,6 +460,8 @@ private:
                 FwdHAicPeerFlag(FWD_H_P_READY_FLAG, head.localSlot, head.aiv));
         }
         AscendC::SetFlag<AscendC::HardEvent::FIX_M>(FixFreeEvent(pipelineSlot));
+        TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::H_C1_WH, timerIter));
+        TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::H_C1_WH, timerIter + 1));
     }
 
     __aicore__ inline void RunStage0(const FwdHWorkUnit &unit, const FwdHChunkSpan &chunk,
@@ -574,6 +580,8 @@ private:
         const FwdHKgBinding &binding, uint32_t hSlot, uint32_t pipelineSlot, bool stage0Ran,
         bool splitState = false)
     {
+        const int timerIter = timerIters_[AscendTimer::H_C2_KG_RIGHT]++;
+        TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::H_C2_KG_RIGHT, timerIter));
         // Stage2 计算：state_v_first=false 时 D=kg^T@right，输出 [K,V]；
         // state_v_first=true 时交换两个输入，计算 right^T@kg，输出物理 [V,K]。
         const uint32_t m = FWD_H_K;
@@ -677,6 +685,8 @@ private:
                 FwdHAicPeerFlag(FWD_H_D_READY_FLAG, head.localSlot, head.aiv));
         }
         AscendC::SetFlag<AscendC::HardEvent::FIX_M>(FixFreeEvent(pipelineSlot));
+        TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::H_C2_KG_RIGHT, timerIter));
+        TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::H_C2_KG_RIGHT, timerIter + 1));
     }
 
     __aicore__ inline void RunStage2(const FwdHWorkUnit &unit, const FwdHChunkSpan &chunk,
@@ -870,6 +880,9 @@ private:
     uint32_t coreNum_ = 1;
     bool singleHeadCore_ = false;
     bool hasCubeWork_ = false;
+    // 诊断计时：一个 head 的一个 chunk 记一次（S0 与 S2 各一个事件）
+    AscendTimerDevice timer_{};
+    int timerIters_[AscendTimer::DYNAMIC_TYPE_COUNT] = {};
 };
 
 } // namespace GDN

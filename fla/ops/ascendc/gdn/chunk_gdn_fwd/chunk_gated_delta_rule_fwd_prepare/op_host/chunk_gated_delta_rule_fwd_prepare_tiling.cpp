@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright (c) 2026 Tianjin University, Ltd.
  * BSD 3-Clause License.
  */
@@ -9,7 +9,7 @@
 #include "tiling/platform/platform_ascendc.h"
 #include "tiling_base/tiling_templates_registry.h"
 #include "arch22/chunk_gated_delta_rule_fwd_prepare_tiling_arch22.h"
-#include "AscendTimerV2.hpp"
+#include "kernel_utils/gdn_timer/AscendTimerV2.hpp"
 
 #ifndef PREPARE_TIMER_DIAGNOSTIC
 #define PREPARE_TIMER_DIAGNOSTIC 0

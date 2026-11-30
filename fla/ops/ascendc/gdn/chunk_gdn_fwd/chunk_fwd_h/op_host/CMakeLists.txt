@@ -19,4 +19,17 @@ add_ops_compile_options(
     OP_NAME ChunkFwdH
     OPTIONS --cce-auto-sync=off
             -Wno-deprecated-declarations
+            -I${CMAKE_CURRENT_SOURCE_DIR}/../../../../common
+)
+
+# 诊断计时开关：GDN_TIMER_DIAGNOSTIC=1（或沿用 PREPARE_TIMER_DIAGNOSTIC=1）
+# 时打开计时并追加 workspace 尾部；默认关闭，workspace 与指令流不变。
+if("$ENV{GDN_TIMER_DIAGNOSTIC}" STREQUAL "1" OR "$ENV{PREPARE_TIMER_DIAGNOSTIC}" STREQUAL "1")
+    set(GDN_TIMER_DEFINITIONS PREPARE_TIMER_DIAGNOSTIC=1 GDN_TIMER_DIAGNOSTIC=1 ENABLE_TIMER=1)
+else()
+    set(GDN_TIMER_DEFINITIONS PREPARE_TIMER_DIAGNOSTIC=0 GDN_TIMER_DIAGNOSTIC=0 ENABLE_TIMER=0)
+endif()
+add_ops_compile_options(
+    OP_NAME ChunkFwdH
+    COMPILE_DEFINITIONS ${GDN_TIMER_DEFINITIONS}
 )

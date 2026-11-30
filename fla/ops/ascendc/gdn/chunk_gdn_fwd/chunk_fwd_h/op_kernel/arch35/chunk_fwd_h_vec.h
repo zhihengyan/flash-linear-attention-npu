@@ -12,6 +12,7 @@
 #include "../chunk_fwd_h_policy.h"
 #include "../chunk_fwd_h_utils.h"
 #include "kernel_utils/vector/regbase.hpp"
+#include "kernel_utils/gdn_timer/AscendTimerV2_device.hpp"
 
 namespace GDN {
 
@@ -348,6 +349,7 @@ public:
     __aicore__ inline void Init(const FwdHKernelArgs &args)
     {
         args_ = args;
+        timer_.Init(args_.timer);
         coreIdx_ = AscendC::GetBlockIdx() / AscendC::GetSubBlockNum();
         coreNum_ = AscendC::GetBlockNum();
         aiv_ = AscendC::GetSubBlockIdx();
@@ -843,6 +845,8 @@ private:
                                           const FwdHHeadBinding &head, uint32_t inputSlot, bool hasP,
                                           bool writeRight, bool zeroState)
     {
+        const int timerIter = timerIters_[AscendTimer::H_V1_VALUE]++;
+        TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::H_V1_VALUE, timerIter));
         if (hasP) {
             if (writeRight) {
                 zeroState ? ConsumeStage1Head<true, true, true, SEPARATE_INPUT>(
@@ -866,6 +870,8 @@ private:
                       : ConsumeStage1Head<false, false, false, SEPARATE_INPUT>(
                             unit, chunk, head, inputSlot);
         }
+        TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::H_V1_VALUE, timerIter));
+        TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::H_V1_VALUE, timerIter + 1));
     }
 
     template <bool WRITE_H, bool WAIT_MTE2, bool ZERO_INIT, bool RESIDENT_FP32_STATE,
@@ -876,6 +882,8 @@ private:
     {
         static_assert(!RESIDENT_FP32_STATE || CompilePolicy::STATE_FP32,
                       "resident state is only valid for FP32 state");
+        const int timerIter = timerIters_[AscendTimer::H_V2_STATE]++;
+        TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::H_V2_STATE, timerIter));
         const uint32_t slot = DataSlot(head);
         const uint32_t stateSlot = head.localSlot;
         AscendC::CrossCoreWaitFlag<0x4, PIPE_V>(
@@ -977,6 +985,8 @@ private:
             }
         }
         AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(IoFreeEvent(slot));
+        TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::H_V2_STATE, timerIter));
+        TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::H_V2_STATE, timerIter + 1));
     }
 
     template <bool RESIDENT_FP32_STATE, bool EXTERNAL_GATE_BANK>
@@ -1424,6 +1434,9 @@ private:
     uint32_t coreNum_ = 1;
     bool singleHeadCore_ = false;
     uint32_t aiv_ = 0;
+    // 诊断计时：一个 head 的一个 chunk 记一次（V1 与 V2 各一个事件）
+    AscendTimerDevice timer_{};
+    int timerIters_[AscendTimer::DYNAMIC_TYPE_COUNT] = {};
     // allocator 从 dynamicStartUB 分配 GetRuntimeUBSize()，保留 split-core AIV 的
     // 高端 8 KiB VF 栈，不假设运行时 UB 起始地址为 0。
     AscendC::LocalTensor<uint8_t> ub_{};

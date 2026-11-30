@@ -51,6 +51,8 @@ struct ChunkFwdOTilingData {
     int64_t taskGroupSize;
     int64_t numChunksPerBatch;
     int64_t aPrimeWorkspaceOffset;
+    // 诊断计时区在 user workspace 内的字节偏移；<0 表示本次构建未开计时。
+    int64_t timerWorkspaceOffset;
 };
 
 } // namespace GDN

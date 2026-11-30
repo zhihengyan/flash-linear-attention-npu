@@ -240,12 +240,15 @@ public:
                                                GM_ADDR cuSeqlens, GM_ADDR chunkOffsets, GM_ADDR o, GM_ADDR workspace)
         : q_(q), k_(k), v_(v), h_(h), g_(g), cuSeqlens_(cuSeqlens), chunkOffsets_(chunkOffsets), o_(o)
     {
-        (void)workspace;
+        workspace_ = workspace;
     }
 
     __aicore__ inline void Init(const ChunkFwdOTilingData &tiling, TPipe *pipe)
     {
         tiling_ = tiling;
+        TIMER_BLOCK(timer_.Init(tiling_.timerWorkspaceOffset >= 0
+                                    ? workspace_ + tiling_.timerWorkspaceOffset
+                                    : nullptr));
         pipe_ = pipe;
         oGm_.SetGlobalBuffer((__gm__ bfloat16_t *)o_);
 
@@ -291,7 +294,11 @@ public:
                 LoadStage1G(loc, hvBase + headOffset, streamSlot_);
                 SetFlag<HardEvent::MTE2_V>(mte2ToV_[streamSlot_]);
                 WaitFlag<HardEvent::MTE2_V>(mte2ToV_[streamSlot_]);
+                const int v1Iter = timerIters_[AscendTimer::O_V1_GATE]++;
+                TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::O_V1_GATE, v1Iter));
                 ComputeStage1Gate(loc, streamSlot_, streamSlot_);
+                TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::O_V1_GATE, v1Iter));
+                TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::O_V1_GATE, v1Iter + 1));
                 streamSlot_ ^= 1U;
             }
 
@@ -316,6 +323,8 @@ public:
                                                          ChunkFwdOAPrimeBf16Offset(streamSlot_));
                     Catlass::Arch::CrossCoreWaitFlag(cubeToVecFlag_);
                     WaitFlag<HardEvent::MTE3_V>(mte3ToVStream_[streamSlot_]);
+                    const int v2Iter = timerIters_[AscendTimer::O_V2_MASK]++;
+                    TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::O_V2_MASK, v2Iter));
                     if (loc.chunkLen == bt) {
                         AscendC::VF_CALL<Stage3Gate64VF<true>>(
                             reinterpret_cast<__ubuf__ bfloat16_t *>(aPrimeBf16.GetPhyAddr()),
@@ -350,6 +359,8 @@ public:
                         DataCopy(l1APrime[dstOffset], aPrimeBf16[srcOffset], aPrimeL1CopyParams);
                     }
                     SetFlag<HardEvent::MTE3_V>(mte3ToVStream_[streamSlot_]);
+                    TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::O_V2_MASK, v2Iter));
+                    TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::O_V2_MASK, v2Iter + 1));
                     streamSlot_ ^= 1U;
                 } else {
                     Catlass::Arch::CrossCoreWaitFlag(cubeToVecFlag_);
@@ -376,6 +387,8 @@ public:
                     ubBuf_.GetWithOffset<bfloat16_t>(bt * vDim, ChunkFwdOOlOffset(streamSlot_));
                 WaitFlag<HardEvent::MTE3_V>(mte3ToVStream_[streamSlot_]);
                 PipeBarrier<PIPE_V>();
+                const int v3Iter = timerIters_[AscendTimer::O_V3_OUTPUT]++;
+                TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::O_V3_OUTPUT, v3Iter));
                 AscendC::VF_CALL<Stage5Fuse64VF>(
                     reinterpret_cast<__ubuf__ bfloat16_t *>(oOut.GetPhyAddr()),
                     reinterpret_cast<__ubuf__ float *>(oSPrime.GetPhyAddr()),
@@ -391,6 +404,8 @@ public:
                     static_cast<uint32_t>((tiling_.vNumHead - 1) * vDim * sizeof(bfloat16_t)),
                     0};
                 DataCopyPad(oGm_[oOffset], oOut, outputCopyParams);
+                TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::O_V3_OUTPUT, v3Iter));
+                TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::O_V3_OUTPUT, v3Iter + 1));
                 SetFlag<HardEvent::MTE3_V>(mte3ToVStream_[streamSlot_]);
                 streamSlot_ ^= 1U;
             }
@@ -469,8 +484,12 @@ private:
     GM_ADDR cuSeqlens_;
     GM_ADDR chunkOffsets_;
     GM_ADDR o_;
+    GM_ADDR workspace_ = nullptr;
     ChunkFwdOTilingData tiling_{};
     TPipe *pipe_ = nullptr;
+    // 诊断计时：一个 head 的一个 chunk 记一次（V1/V2/V3 各一个事件）
+    AscendTimerDevice timer_{};
+    int timerIters_[AscendTimer::DYNAMIC_TYPE_COUNT] = {};
 
     TBuf<TPosition::VECCALC> ubBuf_;
     Catlass::Arch::Resource<ArchTag> resource_;

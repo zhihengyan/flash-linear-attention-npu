@@ -14,6 +14,7 @@
 
 #include "chunk_fwd_o_struct.h"
 #include "chunk_fwd_o_tiling_key.h"
+#include "kernel_utils/gdn_timer/AscendTimerV2_device.hpp"
 #if defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
 #include "arch35/gemm/kernel/gdn_fwd_o_kernel.hpp"
 #else
@@ -107,7 +108,16 @@ __global__ __aicore__ void chunk_fwd_o(GM_ADDR q, GM_ADDR k, GM_ADDR v, GM_ADDR 
     REGISTER_TILING_DEFAULT(GDN::ChunkFwdOTilingData);
     GET_TILING_DATA_WITH_STRUCT(GDN::ChunkFwdOTilingData, tilingData, tiling);
 
+#if ENABLE_TIMER
+    AscendTimerDevice kernelTimer;
+#endif
+    TIMER_BLOCK(kernelTimer.Init(tilingData.timerWorkspaceOffset >= 0
+                                     ? user + tilingData.timerWorkspaceOffset
+                                     : nullptr));
+    TIMER_BLOCK(kernelTimer.TikNoBarrier());
     GDN::ChunkFwdODispatch<USE_EXP2, OUTPUT_TOKEN_FIRST>(q, k, v, h, g, cu_seqlens, chunk_offsets, o, user,
                                                         &tilingData);
+    TIMER_BLOCK(kernelTimer.Tok());
+    TIMER_BLOCK(kernelTimer.Publish());
 }
 #endif

@@ -48,6 +48,8 @@ TILING_DATA_FIELD_DEF_ARR(int64_t, 32, coreTaskBounds);
 TILING_DATA_FIELD_DEF(int64_t, gatedTilingOffset);
 TILING_DATA_FIELD_DEF(int64_t, gatedNumSeqOffset);
 TILING_DATA_FIELD_DEF(int64_t, gatedNumChunksOffset);
+// 诊断计时区在 user workspace 内的字节偏移；<0 表示本次构建未开计时。
+TILING_DATA_FIELD_DEF(int64_t, timerWorkspaceOffset);
 END_TILING_DATA_DEF;
 
 REGISTER_TILING_DATA_CLASS(ChunkFwdH, ChunkFwdHTilingData)

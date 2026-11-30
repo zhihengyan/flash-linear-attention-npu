@@ -18,6 +18,7 @@
 #include <register/op_impl_registry.h>
 #include "tiling_base/data_copy_transpose_tiling.h"
 #include "tiling_base/tiling_templates_registry.h"
+#include "kernel_utils/gdn_timer/AscendTimerV2.hpp"
 
 namespace optiling {
 
@@ -112,6 +113,16 @@ ge::graphStatus Tiling4ChunkFwdO(gert::TilingContext *context)
     context->SetBlockDim(aicCoreNum);
     size_t *currentWorkspace = context->GetWorkspaceSizes(1);
     currentWorkspace[0] = processor.GetWorkspaceSize();
+    tiling->timerWorkspaceOffset = -1;
+#if GDN_TIMER_DIAGNOSTIC
+    // 诊断计时区追加在 user workspace 末尾；Publish() 要求基址 64B 对齐。
+    constexpr size_t kTimerAlign = 64;
+    const size_t timerBytes = static_cast<size_t>(AscendTimer::N_TIMING_COUNTER +
+                                                  AscendTimer::DYNAMIC_ITER_TOTAL_SIZE) * sizeof(int64_t);
+    tiling->timerWorkspaceOffset = static_cast<int64_t>(
+        (currentWorkspace[0] + kTimerAlign - 1) / kTimerAlign * kTimerAlign);
+    currentWorkspace[0] = static_cast<size_t>(tiling->timerWorkspaceOffset) + timerBytes;
+#endif
     OP_LOGD(context->GetNodeName(),"workspace = [%zu]", currentWorkspace[0]);
 
     ChunkFwdOTilingDataPrint(context, *tiling);

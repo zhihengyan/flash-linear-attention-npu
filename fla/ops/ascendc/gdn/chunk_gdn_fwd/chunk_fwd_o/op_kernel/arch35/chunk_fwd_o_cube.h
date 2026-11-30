@@ -70,12 +70,15 @@ public:
                                              GM_ADDR workspace)
         : q_(q), k_(k), v_(v), h_(h), g_(g), cuSeqlens_(cuSeqlens), chunkOffsets_(chunkOffsets), o_(o)
     {
-        (void)workspace;
+        workspace_ = workspace;
     }
 
     __aicore__ inline void Init(const ChunkFwdOTilingData &tiling)
     {
         tiling_ = tiling;
+        TIMER_BLOCK(timer_.Init(tiling_.timerWorkspaceOffset >= 0
+                                    ? workspace_ + tiling_.timerWorkspaceOffset
+                                    : nullptr));
         qGm_.SetGlobalBuffer((__gm__ Element *)q_);
         kGm_.SetGlobalBuffer((__gm__ Element *)k_);
         vGm_.SetGlobalBuffer((__gm__ Element *)v_);
@@ -239,6 +242,8 @@ private:
         l0CSlot_ ^= 1U;
 
         // Move A-prime and V into L0, then compute A-prime @ V.
+        const int c3Iter = timerIters_[AscendTimer::O_C3_ATTNV]++;
+        TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::O_C3_ATTNV, c3Iter));
         LocalTensor<Element> l0A =
             resource_.l0ABuf.template GetBufferByByte<Element>(ChunkFwdOL0AOffset(avASlot));
         LocalTensor<Element> l0B =
@@ -300,6 +305,8 @@ private:
         WaitFlag<HardEvent::M_FIX>(avCSlot);
         copyOlToUb(tensorOlUb, olTile, static_cast<uint8_t>(ownerSubBlock), 0);
         SetFlag<HardEvent::FIX_M>(avCSlot);
+        TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::O_C3_ATTNV, c3Iter));
+        TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::O_C3_ATTNV, c3Iter + 1));
 
         Catlass::Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(cubeToVecFlag_);
     }
@@ -372,6 +379,8 @@ private:
         }
 
         // Move Q/K from L1 to L0 and launch Q @ K^T.
+        const int c1Iter = timerIters_[AscendTimer::O_C1_QK]++;
+        TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::O_C1_QK, c1Iter));
         const uint32_t qktASlot = l0ASlot_;
         const uint32_t qktBSlot = l0BSlot_;
         const uint32_t qktCSlot = l0CSlot_;
@@ -435,9 +444,13 @@ private:
         WaitFlag<HardEvent::M_FIX>(qktCSlot);
         copyQktToUb(tensorARawUb, qktTile, static_cast<uint8_t>(ownerSubBlock), 0);
         SetFlag<HardEvent::FIX_M>(qktCSlot);
+        TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::O_C1_QK, c1Iter));
+        TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::O_C1_QK, c1Iter + 1));
         WaitFlag<HardEvent::MTE2_MTE1>(hEvent);
 
         // Move Q/H from L1 to L0 and compute Q @ H.
+        const int c2Iter = timerIters_[AscendTimer::O_C2_QH]++;
+        TIMER_BLOCK(timer_.TikNoBarrier(AscendTimer::O_C2_QH, c2Iter));
         const uint32_t qhASlot = l0ASlot_;
         const uint32_t qhBSlot = l0BSlot_;
         const uint32_t qhCSlot = l0CSlot_;
@@ -500,6 +513,8 @@ private:
         WaitFlag<HardEvent::M_FIX>(qhCSlot);
         copyQhToUb(tensorOSRawUb, qhTile, static_cast<uint8_t>(ownerSubBlock), 0);
         SetFlag<HardEvent::FIX_M>(qhCSlot);
+        TIMER_BLOCK(timer_.template TokNoBarrier<Overwrite>(AscendTimer::O_C2_QH, c2Iter));
+        TIMER_BLOCK(timer_.setDynamicActualIter(AscendTimer::O_C2_QH, c2Iter + 1));
 
         if (loadQK) {
             SetFlag<HardEvent::MTE1_MTE2>(qkEvent);
@@ -516,7 +531,11 @@ private:
     GM_ADDR cuSeqlens_;
     GM_ADDR chunkOffsets_;
     GM_ADDR o_;
+    GM_ADDR workspace_ = nullptr;
     ChunkFwdOTilingData tiling_{};
+    // 诊断计时：一个 head 的一个 chunk 记一次（C1/C2/C3 各一个事件）
+    AscendTimerDevice timer_{};
+    int timerIters_[AscendTimer::DYNAMIC_TYPE_COUNT] = {};
     Catlass::Arch::Resource<ArchTag> resource_;
     GlobalTensor<Element> qGm_;
     GlobalTensor<Element> kGm_;

@@ -6,6 +6,7 @@
 
 #include "chunk_fwd_h_tiling_key.h"
 #include "chunk_fwd_h_policy.h"
+#include "kernel_utils/gdn_timer/AscendTimerV2_device.hpp"
 
 #if defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
 #include "arch35/chunk_fwd_h_cube.h"
@@ -201,9 +202,19 @@ __global__ __aicore__ void chunk_fwd_h(
     args.tiling.gatedTilingOffset = static_cast<uint64_t>(tilingData->gatedTilingOffset);
     args.tiling.gatedNumSeqOffset = static_cast<uint64_t>(tilingData->gatedNumSeqOffset);
     args.tiling.gatedNumChunksOffset = static_cast<uint64_t>(tilingData->gatedNumChunksOffset);
+    args.tiling.timerWorkspaceOffset = static_cast<int64_t>(tilingData->timerWorkspaceOffset);
+    if (args.tiling.timerWorkspaceOffset >= 0) {
+        args.timer = args.workspace + args.tiling.timerWorkspaceOffset;
+    }
     using Traits = GDN::FwdHKernelTraits<
         D_T_G, V_DIM, USE_GK, USE_EXP2, STATE_FP32, STATE_V_FIRST, STORE_FINAL, DENSE_T16>;
+#if ENABLE_TIMER
+    AscendTimerDevice kernelTimer(args.timer);
+#endif
+    TIMER_BLOCK(kernelTimer.TikNoBarrier());
     GDN::RunFwdHTyped<typename Traits::GateT, typename Traits::CompilePolicy,
                       Traits::STATE_V_FIRST_VALUE>(args);
+    TIMER_BLOCK(kernelTimer.Tok());
+    TIMER_BLOCK(kernelTimer.Publish());
 }
 #endif

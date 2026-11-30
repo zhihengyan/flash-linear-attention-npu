@@ -18,6 +18,7 @@
 #include "tiling_base/tiling_templates_registry.h"
 #include "../op_kernel/chunk_fwd_h_tiling_key.h"
 #include "chunk_fwd_h_tiling_processor.h"
+#include "kernel_utils/gdn_timer/AscendTimerV2.hpp"
 
 namespace optiling {
 
@@ -236,6 +237,16 @@ ge::graphStatus Tiling4ChunkFwdH(gert::TilingContext *context)
     context->SetBlockDim(blockDim);
     size_t *currentWorkspace = context->GetWorkspaceSizes(1);
     currentWorkspace[0] = workspaceSize;
+    int64_t timerWorkspaceOffset = -1;
+#if GDN_TIMER_DIAGNOSTIC
+    // 诊断计时区追加在 user workspace 末尾；关闭时不改变 workspace 大小。
+    // Publish() 要求基址 64B 对齐，故先上取整再累加。
+    constexpr size_t kTimerAlign = 64;
+    const size_t timerBytes = static_cast<size_t>(AscendTimer::N_TIMING_COUNTER +
+                                                  AscendTimer::DYNAMIC_ITER_TOTAL_SIZE) * sizeof(int64_t);
+    timerWorkspaceOffset = static_cast<int64_t>((workspaceSize + kTimerAlign - 1) / kTimerAlign * kTimerAlign);
+    currentWorkspace[0] = static_cast<size_t>(timerWorkspaceOffset) + timerBytes;
+#endif
     OP_LOGD(context->GetNodeName(),"workspace = [%zu]", currentWorkspace[0]);
 
     tiling.set_batch(plainTiling.batch);
@@ -259,6 +270,7 @@ ge::graphStatus Tiling4ChunkFwdH(gert::TilingContext *context)
     tiling.set_gatedTilingOffset(plainTiling.gatedTilingOffset);
     tiling.set_gatedNumSeqOffset(plainTiling.gatedNumSeqOffset);
     tiling.set_gatedNumChunksOffset(plainTiling.gatedNumChunksOffset);
+    tiling.set_timerWorkspaceOffset(timerWorkspaceOffset);
     tiling.SaveToBuffer(context->GetRawTilingData()->GetData(), context->GetRawTilingData()->GetCapacity());
     context->GetRawTilingData()->SetDataSize(tiling.GetDataSize());
 

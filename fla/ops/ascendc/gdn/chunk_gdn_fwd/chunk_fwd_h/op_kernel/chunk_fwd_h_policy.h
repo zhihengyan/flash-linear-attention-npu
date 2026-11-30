@@ -175,6 +175,8 @@ struct FwdHRuntimeTiling {
     uint64_t gatedTilingOffset = 0;
     uint64_t gatedNumSeqOffset = 0;
     uint64_t gatedNumChunksOffset = 0;
+    // 诊断计时区在 user workspace 内的字节偏移；<0 表示未开计时。
+    int64_t timerWorkspaceOffset = -1;
 };
 
 struct FwdHKernelArgs {
@@ -190,6 +192,8 @@ struct FwdHKernelArgs {
     GM_ADDR vNew = nullptr;
     GM_ADDR finalState = nullptr;
     GM_ADDR workspace = nullptr;
+    // 诊断计时区地址（nullptr 表示本次构建未开计时）
+    GM_ADDR timer = nullptr;
     FwdHRuntimeTiling tiling{};
 };
 

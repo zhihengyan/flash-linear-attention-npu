@@ -43,11 +43,24 @@ enum DynamicTimingType : int32_t
     AIV_S1_Q_NORM,
     AIV_S3_PREPARE_GATE,
     AIC_S7_WAIT_A,
+    // ---- FwdH：一个 head 的一个 chunk 记一次（对应 GDN 理论 ⑤ 的 C1/V1/C2/V2） ----
+    H_C1_WH,
+    H_V1_VALUE,
+    H_C2_KG_RIGHT,
+    H_V2_STATE,
+    // ---- FwdO：一个 head 的一个 chunk 记一次（对应 GDN 理论 ⑥ 的 C1/V1/C2/C3/V2） ----
+    O_V1_GATE,
+    O_C1_QK,
+    O_C2_QH,
+    O_V2_MASK,
+    O_C3_ATTNV,
+    O_V3_OUTPUT,
     DYNAMIC_TYPE_COUNT_ENUM
 };
 
-// Covers the busiest fused c1 group (300 slots including final drain/wait).
-static constexpr int MAX_DYNAMIC_ITER = 320;
+// Prepare：最忙的 c1 group 约 300 个 slot（含尾部 drain/wait）。
+// FwdH：每核 head 数 × 每序列 chunk 数，c1 为 3 × 128 = 384，故上限取 512。
+static constexpr int MAX_DYNAMIC_ITER = 512;
 static constexpr int N_TIMING_ITEM_PER_CORE = FIXED_TIMING_COUNT + DYNAMIC_TYPE_COUNT_ENUM * MAX_DYNAMIC_ITER;
 static constexpr int N_TIMING_COUNTER_PER_CORE = N_TIMING_ITEM_PER_CORE * 2;
 static constexpr int N_TIMING_COUNTER_PER_CORE_ALIGN = (N_TIMING_COUNTER_PER_CORE + 15) / 16 * 16;
@@ -61,8 +74,13 @@ static constexpr int DYNAMIC_ITER_TOTAL_SIZE = DYNAMIC_ITER_PER_CORE_ALIGN * N_C
 #ifndef PREPARE_TIMER_DIAGNOSTIC
 #define PREPARE_TIMER_DIAGNOSTIC 0
 #endif
+// 三个 kernel 共用同一份布局。GDN_TIMER_DIAGNOSTIC 是统一开关，
+// 未显式给出时沿用 Prepare 原来的 PREPARE_TIMER_DIAGNOSTIC，保持既有构建方式不变。
+#ifndef GDN_TIMER_DIAGNOSTIC
+#define GDN_TIMER_DIAGNOSTIC PREPARE_TIMER_DIAGNOSTIC
+#endif
 #ifndef ENABLE_TIMER
-#define ENABLE_TIMER PREPARE_TIMER_DIAGNOSTIC
+#define ENABLE_TIMER GDN_TIMER_DIAGNOSTIC
 #endif
 #ifndef ASCEND_TIMER_EXPLICIT_GM_PUBLISH
 #define ASCEND_TIMER_EXPLICIT_GM_PUBLISH 1
