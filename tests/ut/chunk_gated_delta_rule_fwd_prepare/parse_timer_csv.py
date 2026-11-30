@@ -61,6 +61,14 @@ DYNAMIC_TIMING_NAMES = {
     34: "O_V2_MASK",
     35: "O_C3_ATTNV",
     36: "O_V3_OUTPUT",
+    # Prepare 重叠归因（追加在末尾，不移动上面任何索引）
+    37: "AIV_PACK",
+    38: "AIC_PACK",
+    39: "AIV_S3_KKT_MUL",
+    40: "AIV_S3_PACK",
+    41: "AIV_S3_NEGL_L1",
+    42: "AIV_S3_VCS",
+    43: "AIV_S3_LEAF_UP",
 }
 
 FIXED_TIMING_COUNT = len(FIXED_TIMING_NAMES)

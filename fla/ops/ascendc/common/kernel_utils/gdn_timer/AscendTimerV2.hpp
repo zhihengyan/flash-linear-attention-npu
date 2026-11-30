@@ -55,6 +55,17 @@ enum DynamicTimingType : int32_t
     O_V2_MASK,
     O_C3_ATTNV,
     O_V3_OUTPUT,
+    // ---- Prepare 重叠归因：pack 级窗口（iter = 本核第几个 pack） ----
+    // 起点在 S7 等待之后、终点在本 pack 最后一条指令，所以包间排空落在
+    // 相邻窗口的间隙里；pack_gap - AIV_S7_WAIT 即纯排空。
+    AIV_PACK,
+    AIC_PACK,
+    // ---- Prepare 重叠归因：AIV_S3 五个子段（iter 与 AIV_S3 同索引，task 级） ----
+    AIV_S3_KKT_MUL,     // MulKktGateVF
+    AIV_S3_PACK,        // PackDiagLeavesFromUb
+    AIV_S3_NEGL_L1,     // UbNd64ToL1Nz8：写 NegL，覆盖 KHat
+    AIV_S3_VCS,         // MulReduceScatterVF32（32x32 叶子三角逆）
+    AIV_S3_LEAF_UP,     // UploadDiagLeavesToL1
     DYNAMIC_TYPE_COUNT_ENUM
 };
 

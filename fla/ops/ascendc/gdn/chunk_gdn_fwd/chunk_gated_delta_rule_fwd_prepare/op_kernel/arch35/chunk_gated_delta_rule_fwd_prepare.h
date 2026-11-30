@@ -124,6 +124,18 @@ public:
         TimerEnd(type, taskIdx);
     }
 
+    // Pack 级窗口用裸 iter（本核第几个 pack），不按 task 展开。AIC/AIV 各有
+    // 独立 timing type，且 timer 缓冲区按 blockIdx 分区，两边不会互相覆盖。
+    __aicore__ inline void TimerBeginPack(AscendTimer::DynamicTimingType type, int64_t packSeq)
+    {
+        TIMER_BLOCK(timer.TikNoBarrier(type, static_cast<int>(packSeq)));
+    }
+
+    __aicore__ inline void TimerEndPack(AscendTimer::DynamicTimingType type, int64_t packSeq)
+    {
+        TIMER_BLOCK(timer.template TokNoBarrier<Overwrite>(type, static_cast<int>(packSeq)));
+    }
+
     __aicore__ inline void TimerSetDynamicIters(int64_t count)
     {
 #if ENABLE_TIMER
@@ -625,17 +637,28 @@ public:
         TimerEnd(AscendTimer::AIV_S3_WAIT_KKT, taskIdx);
         const int32_t db = PingPongSlot(taskIdx);
         const int32_t kktDb = PingPongSlot(OwnerTaskIdx(hv, taskIdx));
+        TimerBegin(AscendTimer::AIV_S3_KKT_MUL, taskIdx);
         MulKktGateVF(ubKkt[kktDb], ubLFull[db]);
         SetFlag<HardEvent::V_MTE3>(kHeUb0);
         WaitFlag<HardEvent::V_MTE3>(kHeUb0);
+        TimerEnd(AscendTimer::AIV_S3_KKT_MUL, taskIdx);
+        TimerBegin(AscendTimer::AIV_S3_PACK, taskIdx);
         PackDiagLeavesFromUb(ubLPacked[db], ubLFull[db]);
         SetFlag<HardEvent::MTE3_V>(kHeS3Pack);
         WaitFlag<HardEvent::MTE3_V>(kHeS3Pack);
+        TimerEnd(AscendTimer::AIV_S3_PACK, taskIdx);
+        // NegL 的 UB->L1 是异步 MTE3，这里量的是下发时刻，不含搬运完成。
+        TimerBegin(AscendTimer::AIV_S3_NEGL_L1, taskIdx);
         UbNd64ToL1Nz8(l1NegL[taskIdx], ubLFull[db]);
+        TimerEnd(AscendTimer::AIV_S3_NEGL_L1, taskIdx);
+        TimerBegin(AscendTimer::AIV_S3_VCS, taskIdx);
         MulReduceScatterVF32(ubResVcs[db], ubLPacked[db], ubResVcs[db], ubVcsIdx);
         SetFlag<HardEvent::V_MTE3>(kHeUb0);
         WaitFlag<HardEvent::V_MTE3>(kHeUb0);
+        TimerEnd(AscendTimer::AIV_S3_VCS, taskIdx);
+        TimerBegin(AscendTimer::AIV_S3_LEAF_UP, taskIdx);
         UploadDiagLeavesToL1(l1LeafRight[taskIdx], l1LeafLeft[taskIdx], ubResVcs[db]);
+        TimerEnd(AscendTimer::AIV_S3_LEAF_UP, taskIdx);
         NotifyAicStage3Done(taskIdx);
         TimerEnd(AscendTimer::AIV_S3, taskIdx);
     }
@@ -985,6 +1008,10 @@ public:
                     TimerEnd(AscendTimer::AIV_S7_WAIT, 0);
                 }
             }
+            // 窗口起点放在 S7 等待之后：S7 等待和真实排空都落进相邻窗口的间隙，
+            // 用 pack_gap - AIV_S7_WAIT 就得到纯排空。
+            const int64_t packSeq = (pack - coreIdx) / numCore;
+            TimerBeginPack(AscendTimer::AIV_PACK, packSeq);
             for (int64_t t = subBlock; t < cur.nThis; t += 2) {
                 ChunkRange chunk;
                 int64_t hv;
@@ -1012,6 +1039,7 @@ public:
                 Stage6_AivOne(chunk, hv, t);
                 NotifyAicStage6Done(t);
             }
+            TimerEndPack(AscendTimer::AIV_PACK, packSeq);
             TIMER_BLOCK(timerPackSeq += 1);
         }
         if (coreIdx < nPacks) {
@@ -1040,6 +1068,8 @@ public:
         TimerSetDynamicIters(localPacks * packSize);
         TIMER_BLOCK(timerPackSeq = 0);
         for (int64_t pack = coreIdx; pack < nPacks; pack += numCore) {
+            const int64_t packSeq = (pack - coreIdx) / numCore;
+            TimerBeginPack(AscendTimer::AIC_PACK, packSeq);
             const PackWalk cur = MakePackWalk(pack, packSize);
             WaitFlag<HardEvent::FIX_MTE1>(0);
             for (int64_t t = 0; t < cur.nThis; ++t) {
@@ -1128,6 +1158,7 @@ public:
                 NotifyAivStage7Done();
             }
             SetFlag<HardEvent::FIX_MTE1>(0);
+            TimerEndPack(AscendTimer::AIC_PACK, packSeq);
             TIMER_BLOCK(timerPackSeq += 1);
         }
     }
