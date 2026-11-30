@@ -11,8 +11,11 @@
 """
 from __future__ import annotations
 
+import contextlib
+import csv
 import ctypes
 import hashlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -90,16 +93,43 @@ def alloc_workspace(workspace_size, device):
 
 
 def launch(api, symbol, workspace, workspace_size, executor):
+    """跑一次 kernel，返回 device 侧耗时（us，含 launch 开销）。"""
     call = api.symbol(symbol)
     call.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_void_p]
     call.restype = ctypes.c_int
     stream = ctypes.c_void_p(int(torch.npu.current_stream().npu_stream))
+    start_event = torch.npu.Event(enable_timing=True)
+    end_event = torch.npu.Event(enable_timing=True)
     api._recent_error_message()
+    start_event.record()
     status = call(ctypes.c_void_p(workspace.data_ptr()), workspace_size, executor, stream)
+    end_event.record()
     if status != 0:
         raise RuntimeError(f"{symbol} launch failed: aclnnStatus={status}: "
                            f"{api._recent_error_message()}")
     torch.npu.synchronize()
+    return start_event.elapsed_time(end_event) * 1000.0
+
+
+def kernel_window_cycles(timer, work_dir):
+    """各核 KERNEL_TIMING 窗口的中位数（cycles），用于标定 cycles/us。"""
+    work_dir = Path(work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = work_dir / "_calib_raw.csv"
+    parsed_path = work_dir / "_calib_parsed.csv"
+    np.savetxt(raw_path, timer.reshape(-1, 1), fmt="%d")
+    with contextlib.redirect_stdout(io.StringIO()):
+        timer_parser.parse_and_dump(str(raw_path), str(parsed_path), cycles_per_us=None)
+    windows = []
+    with open(parsed_path, newline="") as stream:
+        for row in csv.DictReader(stream):
+            value = int(row["KERNEL_TIMING_duration_cycles"])
+            if value > 0:
+                windows.append(value)
+    if not windows:
+        raise RuntimeError("标定失败：没有有效的 KERNEL_TIMING 窗口")
+    windows.sort()
+    return windows[len(windows) // 2]
 
 
 def read_timer(workspace, workspace_size):
@@ -122,7 +152,7 @@ def _sha256(path):
 
 
 def export(timer, output_dir, *, symbol, kernel, spec, cycles_per_us=None, shared_clock=False,
-           bitwise_match=None):
+           bitwise_match=None, kernel_us=None, window_cycles=None):
     """落 raw/parsed/trace/metadata，不参与任何计时循环。"""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -155,6 +185,8 @@ def export(timer, output_dir, *, symbol, kernel, spec, cycles_per_us=None, share
         "trace_sha256": _sha256(trace_path),
         "public_raw_bitwise_match": bitwise_match,
         "cycles_per_us": cycles_per_us,
+        "kernel_us": kernel_us,
+        "kernel_window_cycles": window_cycles,
         "shared_clock": bool(shared_clock),
         "kernel_window_semantics": "per-core instruction-stream endpoint; no added barrier",
     }

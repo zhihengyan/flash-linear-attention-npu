@@ -78,9 +78,9 @@ def launch_raw(spec):
                            o_handle])
         workspace_size = timer_probe.get_workspace_size(api, _SYMBOL, argtypes, args, executor)
         workspace = timer_probe.alloc_workspace(workspace_size, inputs["q"].device)
-        timer_probe.launch(api, _SYMBOL, workspace, workspace_size, executor)
+        kernel_us = timer_probe.launch(api, _SYMBOL, workspace, workspace_size, executor)
         timer = timer_probe.read_timer(workspace, workspace_size)
-        return [o], timer
+        return [o], timer, kernel_us
     finally:
         timer_probe.end_call(api, context, executor)
 
@@ -100,7 +100,9 @@ def main():
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--skip-public-compare", action="store_true")
-    parser.add_argument("--cycles-per-us", type=float)
+    parser.add_argument("--cycles-per-us", type=float,
+                        help="不给则在设备上标定（KERNEL_TIMING 中位窗口 / device us）")
+    parser.add_argument("--no-calibrate", action="store_true", help="只出 cycles，不做 us 换算")
     parser.add_argument("--shared-clock", action="store_true")
     args = parser.parse_args()
 
@@ -112,13 +114,26 @@ def main():
         expected = _public_call(spec)
         torch.npu.synchronize()
         bitwise = True
-    actual, timer = launch_raw(spec)
+    actual, timer, kernel_us = launch_raw(spec)
     if not args.skip_public_compare:
         timer_probe.assert_bitwise(expected, actual, _OUTPUT_NAMES)
 
+    window_cycles = None
+    cycles_per_us = args.cycles_per_us
+    if cycles_per_us is None and not args.no_calibrate:
+        if kernel_us > 0:
+            window_cycles = timer_probe.kernel_window_cycles(timer, args.output_dir)
+            cycles_per_us = window_cycles / kernel_us
+            print(f"[INFO] 标定 cycles_per_us = {window_cycles} / {kernel_us:.2f}us = "
+                  f"{cycles_per_us:.1f}")
+        else:
+            print("[WARN] device 时间取不到，退化为只出 cycles")
+
     paths = timer_probe.export(timer, args.output_dir, symbol=_SYMBOL, kernel="fwd_o", spec=spec,
-                               cycles_per_us=args.cycles_per_us,
-                               shared_clock=args.shared_clock, bitwise_match=bitwise)
+                               cycles_per_us=cycles_per_us,
+                               shared_clock=bool(args.shared_clock or cycles_per_us is not None),
+                               bitwise_match=bitwise, kernel_us=kernel_us,
+                               window_cycles=window_cycles)
     print(json.dumps({key: str(value) if value is not None else None
                       for key, value in paths.items()}, indent=2))
 
