@@ -132,7 +132,7 @@ S7Done每pack只生产一次，由下一pack两条AIV在同一有序点消费；
 | 资源 | 方向/数量 | 语义与复用 |
 | --- | --- | --- |
 | CrossCore id0..3 | AIV→AIC / AIC→AIV | S1 K ready与S2 KKT ready；当前S3已消费后可给下一pack复用 |
-| CrossCore id4..7 | AIV→AIC | S3 ready；S4消费后由S6 ready复用 |
+| CrossCore id4..7 | AIV→AIC | S3 ready；S4消费后由S6 ready复用。lookahead允许S6(P)与S3(P+1)两个有序credit同时在飞，AIC按S7(P)→S4(P+1)同序消费 |
 | CrossCore id8..11 | AIC→AIV | S4 Dump/Y ready与NegL free |
 | CrossCore mode2 id0xF | AIC→AIV | S7Done；每pack发布，drain前消费 |
 | AIC MTE2_MTE1 id0..3 | AIC本地 | S4 Y与S5 A credit，保持到S5/S7消费 |

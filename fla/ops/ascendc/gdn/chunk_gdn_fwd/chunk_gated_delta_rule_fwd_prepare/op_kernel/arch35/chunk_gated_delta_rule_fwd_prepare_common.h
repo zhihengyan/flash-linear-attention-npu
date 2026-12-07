@@ -165,6 +165,8 @@ constexpr uint16_t kFlagS3DoneBase = 4;
 // Ids 8..11 (AIV1 24..27). Same ids V3 used as kFlagS4DumpBase.
 constexpr uint16_t kFlagS4DumpBase = 8;
 // Stage6→Stage7 reuses Stage3 ids 4..7 (AIC sees AIV1 as 20,21,22,23).
+// With KKT lookahead, S6(P) and S3(P+1) may both be outstanding. Production
+// remains S6(P)→S3(P+1), and AIC consumes in the same S7(P)→S4(P+1) order.
 // Those are consumed after Stage4. Ids 0..3 still carry the Stage2 kkt
 // notify on PIPE_FIX; a PIPE_MTE1 Wait(0) can steal that leftover and
 // Stage7 runs before L1 vb/kbg exist. Ids 12..15 are ignored by intra-block.
@@ -178,6 +180,8 @@ constexpr uint16_t kFlagS7Done = 0xF;
 constexpr uint16_t kHeUb0 = 0;     // S0 I, S1 q/k, S3 L-ready, S6 v
 constexpr uint16_t kHeUb1 = 1;     // S1 tail pad, S6 k'
 constexpr uint16_t kHeS3Pack = 4;  // S3 pack leaves vs -L UB→L1
+// AIC direct GM→L1 K. MTE2_MTE1(0..3) retain Y/A credits until S5/S7.
+constexpr uint16_t kHeAicDirectK = 4;
 
 constexpr uint32_t kChunk64 = 64;
 constexpr int32_t kNumMFracs64 = 4;

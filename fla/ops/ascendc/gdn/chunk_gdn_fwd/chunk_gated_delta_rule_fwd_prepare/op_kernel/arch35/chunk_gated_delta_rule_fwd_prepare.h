@@ -814,29 +814,6 @@ public:
         chunk = GetChunkRange(*this, gmCu, gmIdx, workId / HV);
     }
 
-    __aicore__ inline bool PackHasTail(int64_t base, int64_t nThis)
-    {
-        for (int64_t t = 0; t < nThis; ++t) {
-            if (GetChunkRange(*this, gmCu, gmIdx, PackWorkId(base, nThis, t) / HV).M < chunkSize) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    __aicore__ inline bool PackHasTail(const PackWalk &w)
-    {
-        return PackHasTail(w.base, w.nThis);
-    }
-
-    __aicore__ inline bool NeedsStage7Wait(const PackWalk &prev, const PackWalk &next)
-    {
-        // A singleton pack has no AIV1 task. That AIV skips Stage1/3 waits,
-        // so it cannot rely on the next pack's KKT to order the previous W/U
-        // Fixpipe before DrainPackWuToGm. Both AIVs consume the same flag.
-        return next.nThis < 2 || PackHasTail(prev) || PackHasTail(next);
-    }
-
     __aicore__ inline void DrainPackWuToGm(int64_t base, int64_t nThis)
     {
         for (int64_t t = subBlock; t < nThis; t += 2) {
@@ -864,11 +841,6 @@ public:
             if (pack != coreIdx) {
                 prev = MakePackWalk(pack - numCore, packSize);
             }
-            if (pack != coreIdx) {
-                if (NeedsStage7Wait(prev, cur)) {
-                    WaitAicStage7Done();
-                }
-            }
             for (int64_t t = subBlock; t < cur.nThis; t += 2) {
                 ChunkRange chunk;
                 int64_t hv;
@@ -884,6 +856,9 @@ public:
                 Stage3_AivOne(PackWorkId(cur.base, cur.nThis, t) % HV, t);
             }
             if (pack != coreIdx) {
+                // KKT lookahead no longer orders the previous W/U Fixpipe.
+                // Wait only after this pack's S1/S3 to avoid an S1/S7 cycle.
+                WaitAicStage7Done();
                 DrainPackWuToGm(prev.base, prev.nThis);
             }
             SetFlag<HardEvent::MTE3_MTE2>(kHeUb0);
@@ -905,6 +880,37 @@ public:
         }
     }
 
+    __aicore__ inline void Stage2_AicPack(const PackWalk &walk)
+    {
+        for (int64_t t = 0; t < walk.nThis; ++t) {
+            if (!OwnsHk(PackWorkId(walk.base, walk.nThis, t) % HV)) {
+                continue;
+            }
+            ChunkRange directChunk;
+            int64_t directHv;
+            DecodeTask(walk.base, walk.nThis, t, directChunk, directHv);
+            if (useQkL2norm == 0 && directChunk.M == chunkSize) {
+                // The ready flag protects the NegL/K L1 alias. Wait on the
+                // same MTE2 pipe that performs the direct K upload.
+                CrossCoreWaitFlag<0x4, PIPE_MTE2>(CubeWaitFlagForTask(t));
+                const int64_t offK = OffsetBHTD(directChunk.batch, directHv / HRatio,
+                                               directChunk.tokenStart, HK, T, K);
+                CopyGmNdToL1Nz<InDtype>(l1KHat[t], gmK[offK],
+                                         static_cast<uint32_t>(chunkSize),
+                                         static_cast<uint32_t>(K));
+                // Do not consume the Y/A credits retained in ids 0..3.
+                SetFlag<HardEvent::MTE2_MTE1>(kHeAicDirectK);
+                WaitFlag<HardEvent::MTE2_MTE1>(kHeAicDirectK);
+            } else {
+                WaitAivStage1Done(t);
+            }
+            Stage2_AicOne(t, walk.nThis);
+            if (HRatio > 1) {
+                NotifyKktSiblings(walk.base, walk.nThis, t);
+            }
+        }
+    }
+
     __aicore__ inline void ProcessAic()
     {
         SetFlag<HardEvent::M_MTE1>(0);
@@ -920,31 +926,8 @@ public:
         for (int64_t pack = coreIdx; pack < nPacks; pack += numCore) {
             const PackWalk cur = MakePackWalk(pack, packSize);
             WaitFlag<HardEvent::FIX_MTE1>(0);
-            for (int64_t t = 0; t < cur.nThis; ++t) {
-                if (!OwnsHk(PackWorkId(cur.base, cur.nThis, t) % HV)) {
-                    continue;
-                }
-                ChunkRange directChunk;
-                int64_t directHv;
-                DecodeTask(cur.base, cur.nThis, t, directChunk, directHv);
-                if (useQkL2norm == 0 && directChunk.M == chunkSize) {
-                    // The ready flag protects the NegL/K L1 alias. Wait on
-                    // the same MTE2 pipe that performs the direct K upload.
-                    CrossCoreWaitFlag<0x4, PIPE_MTE2>(CubeWaitFlagForTask(t));
-                    const int64_t offK = OffsetBHTD(directChunk.batch, directHv / HRatio,
-                                                   directChunk.tokenStart, HK, T, K);
-                    CopyGmNdToL1Nz<InDtype>(l1KHat[t], gmK[offK],
-                                             static_cast<uint32_t>(chunkSize),
-                                             static_cast<uint32_t>(K));
-                    SetFlag<HardEvent::MTE2_MTE1>(t);
-                    WaitFlag<HardEvent::MTE2_MTE1>(t);
-                } else {
-                    WaitAivStage1Done(t);
-                }
-                Stage2_AicOne(t, cur.nThis);
-                if (HRatio > 1) {
-                    NotifyKktSiblings(cur.base, cur.nThis, t);
-                }
+            if (pack == coreIdx) {
+                Stage2_AicPack(cur);
             }
             Stage4_PrefillI(cur.nThis);
             if (cur.nThis > 0) {
@@ -967,6 +950,12 @@ public:
                     Stage5_Dump(chunk, hv, t);
                 }
             }
+            const int64_t nextPack = pack + numCore;
+            if (nextPack < nPacks) {
+                // The next KKT is independent of this pack's S5/S7. Issue it
+                // after all current S5 dumps and before the retained W/U work.
+                Stage2_AicPack(MakePackWalk(nextPack, packSize));
+            }
             for (int64_t t = 0; t < cur.nThis; ++t) {
                 WaitAivStage6Done(t);
                 ChunkRange chunk;
@@ -979,15 +968,8 @@ public:
                 }
                 Stage7_AicOne(chunk, hv, t);
             }
-            const int64_t nextPack = pack + numCore;
-            if (nextPack < nPacks) {
-                const PackWalk nxt = MakePackWalk(nextPack, packSize);
-                if (NeedsStage7Wait(cur, nxt)) {
-                    NotifyAivStage7Done();
-                }
-            } else {
-                NotifyAivStage7Done();
-            }
+            // Every pack has a matching drain-side wait in ProcessAiv.
+            NotifyAivStage7Done();
             SetFlag<HardEvent::FIX_MTE1>(0);
         }
     }

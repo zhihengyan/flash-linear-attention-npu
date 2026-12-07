@@ -39,6 +39,7 @@ CPU 标杆与 mixed_tolerance_bm 沿用 `tests/atk/chunk_gated_delta_rule_fwd_pr
 
 | 设计项 | 代码位置与实际实现 | 开发期证据 |
 | --- | --- | --- |
-| KKT pack 级发射顺序 | 待评审 | 当前 S5 dump 后、S7 前，待闭合 |
-| ubKkt/L0/A/alias credit | 待评审 | 首次、切换、回绕、tail、最后 pack 记录待测 |
-| S7→drain/S6 保护 | 待评审 | 待实现并验证 |
+| KKT pack 级发射顺序 | `chunk_gated_delta_rule_fwd_prepare.h`：首pack原地Stage2_AicPack；后续在S5后、S7前lookahead | 静态顺序与设计一致；编译、精度和性能待测 |
+| ubKkt/L0/A/alias credit | direct-K改用kHeAicDirectK=4；KKT/L0C沿用现有FIX_M闭环 | nol2+full+outputA、G=1/2/3/4、tail/singleton待设备验证 |
+| S7→drain/S6保护 | 每pack发布S7Done；AIV在下一S3后、drain前等待 | 等待不位于S1前，避免S1/S7环；最后pack仍末尾wait/drain |
+| S3/S6跨代flag | S6(P)与S3(P+1)可有序在飞，AIC按S7(P)→S4(P+1)消费 | 重复确定性、GVA和tail专项待测 |
