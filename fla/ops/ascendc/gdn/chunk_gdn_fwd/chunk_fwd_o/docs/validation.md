@@ -46,6 +46,6 @@ CPU 标杆沿用 `tests/atk/chunk_fwd_o/executor_chunk_fwd_o.py`，混合容差�
 
 | 设计项 | 代码位置与实际实现 | 开发期证据 |
 | --- | --- | --- |
-| A' phase1/Os' phase2 拆分 | 待实现 | 待记录 |
-| A' ready 与 bank 生命周期 | 待实现 | 首次、切换、回绕、最后 group 记录待测 |
-| S4 与 Os' 重叠 | 待实现 | 正常 A/B 与诊断时间轴待测 |
+| A' phase1/Os' phase2 拆分 | `chunk_fwd_o_vector.h`：Stage3APrime64VF/Stage3OsPrime64VF | 计算体从原Stage3Gate64VF拆分；编译与精度待测 |
+| A' ready 与 bank 生命周期 | 全部A' colBlock DataCopy及MTE3_V后发布原flag1；owner随后执行Os' | 未新增flag/event；首次、切换、回绕、最后group待设备验证 |
+| S4 与 Os' 重叠 | AIC S4代码不变，消费提前发布的同一token | 正常A/B与诊断时间轴待测；当前不宣称收益 |

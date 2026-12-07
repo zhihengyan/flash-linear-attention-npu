@@ -66,9 +66,9 @@ __simd_vf__ inline void Stage1Gate64VF(__ubuf__ float *gateAAddr, __ubuf__ float
 }
 
 template <bool FullChunk>
-__simd_vf__ inline void Stage3Gate64VF(__ubuf__ bfloat16_t *aPrimeAddr, __ubuf__ float *oSAddr,
-                                      __ubuf__ float *aRawAddr, __ubuf__ float *gateAAddr,
-                                      __ubuf__ float *gateOAddr, uint16_t validRows)
+__simd_vf__ inline void Stage3APrime64VF(__ubuf__ bfloat16_t *aPrimeAddr,
+                                        __ubuf__ float *aRawAddr, __ubuf__ float *gateAAddr,
+                                        uint16_t validRows)
 {
     constexpr uint16_t kBt = static_cast<uint16_t>(CHUNK_FWD_O_A5_BT);
     const uint16_t activeRows = FullChunk ? kBt : validRows;
@@ -76,8 +76,8 @@ __simd_vf__ inline void Stage3Gate64VF(__ubuf__ bfloat16_t *aPrimeAddr, __ubuf__
     MaskReg floatMask = CreateMask<float, MaskPattern::ALL>();
     Duplicate(zeroReg, 0.0f, floatMask);
 
-    // Phase 1 computes A'. Its registers are dead before the O_s' phase starts,
-    // allowing the compiler to reuse the same physical register bank.
+    // A-prime registers are dead on return; O_s' is a separate VF so S4 can
+    // start as soon as the A-prime L1 copy is published.
     {
         MaskReg lowerMask0;
         MaskReg lowerMask1;
@@ -176,8 +176,19 @@ __simd_vf__ inline void Stage3Gate64VF(__ubuf__ bfloat16_t *aPrimeAddr, __ubuf__
             StoreAlign<bfloat16_t, StoreDist::DIST_PACK_B32>(aPrimeAddr + rowOffset0, aPrimeBf16Reg0, floatMask);
         }
     }
+}
 
-    // Phase 2 keeps one row and its two fixed V tiles in nested hardware loops.
+template <bool FullChunk>
+__simd_vf__ inline void Stage3OsPrime64VF(__ubuf__ float *oSAddr, __ubuf__ float *gateOAddr,
+                                         uint16_t validRows)
+{
+    constexpr uint16_t kBt = static_cast<uint16_t>(CHUNK_FWD_O_A5_BT);
+    const uint16_t activeRows = FullChunk ? kBt : validRows;
+    RegTensor<float> zeroReg;
+    MaskReg floatMask = CreateMask<float, MaskPattern::ALL>();
+    Duplicate(zeroReg, 0.0f, floatMask);
+
+    // Keep one row and its two fixed V tiles in nested hardware loops.
     RegTensor<float> oSReg;
     RegTensor<float> gateOVectorReg;
     RegTensor<float> gateORowReg0;
@@ -317,20 +328,16 @@ public:
                     Catlass::Arch::CrossCoreWaitFlag(cubeToVecFlag_);
                     WaitFlag<HardEvent::MTE3_V>(mte3ToVStream_[streamSlot_]);
                     if (loc.chunkLen == bt) {
-                        AscendC::VF_CALL<Stage3Gate64VF<true>>(
+                        AscendC::VF_CALL<Stage3APrime64VF<true>>(
                             reinterpret_cast<__ubuf__ bfloat16_t *>(aPrimeBf16.GetPhyAddr()),
-                            reinterpret_cast<__ubuf__ float *>(oSPrime.GetPhyAddr()),
                             reinterpret_cast<__ubuf__ float *>(aRaw.GetPhyAddr()),
                             reinterpret_cast<__ubuf__ float *>(gateA.GetPhyAddr()),
-                            reinterpret_cast<__ubuf__ float *>(gateO.GetPhyAddr()),
                             static_cast<uint16_t>(loc.chunkLen));
                     } else {
-                        AscendC::VF_CALL<Stage3Gate64VF<false>>(
+                        AscendC::VF_CALL<Stage3APrime64VF<false>>(
                             reinterpret_cast<__ubuf__ bfloat16_t *>(aPrimeBf16.GetPhyAddr()),
-                            reinterpret_cast<__ubuf__ float *>(oSPrime.GetPhyAddr()),
                             reinterpret_cast<__ubuf__ float *>(aRaw.GetPhyAddr()),
                             reinterpret_cast<__ubuf__ float *>(gateA.GetPhyAddr()),
-                            reinterpret_cast<__ubuf__ float *>(gateO.GetPhyAddr()),
                             static_cast<uint16_t>(loc.chunkLen));
                     }
                     SetFlag<HardEvent::V_MTE3>(vToMte3Stream_[streamSlot_]);
@@ -350,11 +357,25 @@ public:
                         DataCopy(l1APrime[dstOffset], aPrimeBf16[srcOffset], aPrimeL1CopyParams);
                     }
                     SetFlag<HardEvent::MTE3_V>(mte3ToVStream_[streamSlot_]);
+                    // S4 only consumes A-prime and V. Publish the existing
+                    // per-head token before starting the independent O_s' VF.
+                    Catlass::Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecToCubeFlag_);
+                    if (loc.chunkLen == bt) {
+                        AscendC::VF_CALL<Stage3OsPrime64VF<true>>(
+                            reinterpret_cast<__ubuf__ float *>(oSPrime.GetPhyAddr()),
+                            reinterpret_cast<__ubuf__ float *>(gateO.GetPhyAddr()),
+                            static_cast<uint16_t>(loc.chunkLen));
+                    } else {
+                        AscendC::VF_CALL<Stage3OsPrime64VF<false>>(
+                            reinterpret_cast<__ubuf__ float *>(oSPrime.GetPhyAddr()),
+                            reinterpret_cast<__ubuf__ float *>(gateO.GetPhyAddr()),
+                            static_cast<uint16_t>(loc.chunkLen));
+                    }
                     streamSlot_ ^= 1U;
                 } else {
                     Catlass::Arch::CrossCoreWaitFlag(cubeToVecFlag_);
+                    Catlass::Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecToCubeFlag_);
                 }
-                Catlass::Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecToCubeFlag_);
             }
 
             // Stage 5: consume one Stage 4 ready per HEAD, then publish
