@@ -8,9 +8,7 @@
 
 ### 1.1 目标场景
 
-在保持 `O=scale×(Os'+A'@V)` 数值语义的前提下，将 Stage3 的 A' 与 Os' 拆开：A' 完整上传 L1 后立即发布现有 ready，使 AIC 的 S4 与 owner AIV 的 Os' 计算重叠。
-
-先独立修复 CG3/CG4 的 Stage3/Stage5 local slot 映射，使二者与 Stage1/AIC 的 `headOffset/2` 一致。该修复单独提交、单独验证，不作为性能收益。
+在保持 `O=scale×(Os'+A'@V)` 数值语义的前提下，将 Stage3 的 A' 与 Os' 拆开：A' 完整上传 L1 后立即发布现有 ready，使 AIC 的 S4 与 owner AIV 的 Os' 计算重叠。现有 Stage3/Stage5 的 owner-only slot 翻转与 `headOffset/2` 等价，本次不改变该映射。
 
 模型 case 与基线见 `validation.md`：c0 为 B1/HK16/HV32/T11274 varlen，c1 为 B2/HK32/HV32/T8192 dense，均 BF16、K=V=128、Ascend950。性能采用条件是精度通过且正常同条件 A/B 收益超过波动；当前没有预支收益。
 
@@ -71,13 +69,7 @@ GM workspace 的现有 A' helper 在 A5 process 中未使用，本次不接入�
 
 这些 Stage 的公式、物理 layout、搬运和 cast 保持现状。S2 按 `ownerSubBlock=headOffset%2`、`localSlot=headOffset/2` 写 A_raw/O_s_raw；S4 使用同样的 owner/localSlot 写 Ol。
 
-前置正确性修复：Stage3 和 Stage5 在进入每个 group 时，不再从 slot0 开始仅对 owner 翻转，而是在每次 head 循环直接执行：
-
-```text
-streamSlot_ = headOffset / 2
-```
-
-非 owner 与 owner 因此使用同一 head 对应的逻辑 slot；实际数据仍只由 owner 访问。
+Stage3/Stage5 保持现有 owner-only slot 翻转：每个 AIV 从 localSlot0 开始，仅在自己拥有 head 后切换0/1。该序列与 `headOffset/2` 完全等价，本次不做等价重写，也不宣称存在额外正确性修复。
 
 ### 2.4 Stage3 拆分
 
@@ -132,4 +124,4 @@ CrossCoreSetFlag<PIPE_MTE3>(vecToCubeFlag_)
 
 本次不修改 Exp、Gather、mask、cast 或有效区计算，R21 风险与基线相同。拆分后 A' 和 Os' 的计算顺序相对各自输入不变，新增的只是跨核发布时间。
 
-验证按 `validation.md` 执行，必须先独立验证 CG3/CG4 slot 修复，再以唯一变量测试 A' 提前发布。重点覆盖 full/tail、G=1/2/3/4、partial/最后 group、varlen、grid-stride、determinism 和 MSS。若新增 VF/同步成本抵消收益，回退性能改动，正确性修复单独保留。
+验证按 `validation.md` 执行，以唯一变量测试 A' 提前发布。重点覆盖 full/tail、G=1/2/3/4、partial/最后 group、varlen、grid-stride、determinism 和 MSS。若新增 VF/同步成本抵消收益，回退性能改动。

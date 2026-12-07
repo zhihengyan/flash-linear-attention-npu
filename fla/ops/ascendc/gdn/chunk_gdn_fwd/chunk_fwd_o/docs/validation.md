@@ -38,12 +38,6 @@ CPU 标杆沿用 `tests/atk/chunk_fwd_o/executor_chunk_fwd_o.py`，混合容差�
 
 ## 4. 追溯表
 
-### 4.1 前置正确性修复
-
-`chunk_fwd_o_vector.h` 的 Stage3/Stage5 已改为按 `headOffset/2` 选择 localSlot，与 Stage1/AIC 对齐；该修复不改变 flag 数量、VF 计算或性能调度。CG3/CG4、partial group、determinism 和 MSS 结果待设备验证，未验证前不宣称修复通过。
-
-### 4.2 A' 提前释放
-
 | 设计项 | 代码位置与实际实现 | 开发期证据 |
 | --- | --- | --- |
 | A' phase1/Os' phase2 拆分 | `chunk_fwd_o_vector.h`：Stage3APrime64VF/Stage3OsPrime64VF | 计算体从原Stage3Gate64VF拆分；编译与精度待测 |
